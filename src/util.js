@@ -1,4 +1,5 @@
 export const clamp = (v, min, max) => (v < min ? min : v > max ? max : v);
+export const lerp = (a, b, t) => a + (b - a) * t;
 export const rand = (min, max) => min + Math.random() * (max - min);
 export const randInt = (min, max) => Math.floor(rand(min, max + 1));
 export const TAU = Math.PI * 2;
@@ -7,6 +8,35 @@ export function dist2(ax, ay, bx, by) {
   const dx = ax - bx;
   const dy = ay - by;
   return dx * dx + dy * dy;
+}
+
+/**
+ * Seeded random number generator (mulberry32). Gameplay rolls use one of these
+ * so a daily run gives every player the same waves. Effects use Math.random.
+ */
+export function makeRng(seed) {
+  let a = seed >>> 0;
+  const next = () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  next.range = (min, max) => min + next() * (max - min);
+  next.int = (min, max) => Math.floor(min + next() * (max - min + 1));
+  next.pick = (list) => list[Math.floor(next() * list.length)];
+  return next;
+}
+
+/** Today's date in UTC as "YYYY-MM-DD". The daily run changes at midnight UTC. */
+export function todayKey(date = new Date()) {
+  return date.toISOString().slice(0, 10);
+}
+
+/** Number seed for a date key, e.g. "2026-12-29" -> 20261229. */
+export function seedFromKey(key) {
+  return Number(key.replaceAll("-", ""));
 }
 
 /** Remove items flagged `dead` in place, without allocating. */
@@ -20,7 +50,7 @@ export function sweep(arr, onRemove) {
   arr.length = w;
 }
 
-/** Fixed-size free list so hot entities (bullets, particles) are reused. */
+/** Free list so hot entities (bullets, particles, orbs) are reused. */
 export class Pool {
   constructor(create) {
     this.create = create;

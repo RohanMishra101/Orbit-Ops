@@ -11,12 +11,18 @@ export class Input {
     this.aim = { x: innerWidth / 2, y: innerHeight / 2 };
     this.fireHeld = false;
     this.firePending = false;
+    this.dashPending = false;
     this.touch = { active: false, move: null, aim: null };
     this.enabled = false;
 
     addEventListener("keydown", (e) => {
       if (e.target instanceof HTMLInputElement) return;
       this.keys.add(e.code);
+      if (!this.enabled) return;
+      if (e.code === "Space" || e.code === "ShiftLeft" || e.code === "ShiftRight") {
+        if (!e.repeat) this.dashPending = true;
+        e.preventDefault(); // Space must not scroll or press a focused button
+      }
     });
     addEventListener("keyup", (e) => this.keys.delete(e.code));
     addEventListener("blur", () => this.clear());
@@ -29,9 +35,16 @@ export class Input {
       }
     });
     canvas.addEventListener("pointerdown", (e) => {
-      if (e.pointerType !== "mouse" || e.button !== 0 || !this.enabled) return;
+      if (e.pointerType !== "mouse" || !this.enabled) return;
+      if (e.button === 2) this.dashPending = true; // right click dashes
+      if (e.button !== 0) return;
       this.fireHeld = true;
       this.firePending = true;
+    });
+    // On-screen dash button for touch players.
+    document.getElementById("dashBtn")?.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      if (this.enabled) this.dashPending = true;
     });
     addEventListener("pointerup", (e) => {
       if (e.pointerType === "mouse" && e.button === 0) this.fireHeld = false;
@@ -41,17 +54,20 @@ export class Input {
     this.setupTouch();
   }
 
-  clear() {
-    this.keys.clear();
+  clear(keepKeys = false) {
+    if (!keepKeys) this.keys.clear();
     this.fireHeld = false;
     this.firePending = false;
+    this.dashPending = false;
     this.touch.move = null;
     this.touch.aim = null;
+    this.endSticks?.();
   }
 
-  setEnabled(on) {
+  /** `keepKeys` leaves held movement keys alone (used while a level-up choice is shown). */
+  setEnabled(on, keepKeys = false) {
     this.enabled = on;
-    if (!on) this.clear();
+    if (!on) this.clear(keepKeys);
   }
 
   /** Movement vector, length <= 1. */
@@ -78,9 +94,34 @@ export class Input {
     return dx || dy ? Math.atan2(dy, dx) : fallback;
   }
 
+  /**
+   * How far the aim is from the centre of a w x h screen, in pixels: the
+   * camera leans this way so the player sees more of where they are aiming.
+   */
+  lookOffset(w, h) {
+    const out = this.look ?? (this.look = { x: 0, y: 0 });
+    const t = this.touch.aim;
+    if (t) {
+      out.x = t.dx * w * 0.5;
+      out.y = t.dy * h * 0.5;
+    } else if (this.touch.active) {
+      out.x = out.y = 0;
+    } else {
+      out.x = clamp(this.aim.x - w / 2, -w / 2, w / 2);
+      out.y = clamp(this.aim.y - h / 2, -h / 2, h / 2);
+    }
+    return out;
+  }
+
   consumeFire() {
     const v = this.firePending;
     this.firePending = false;
+    return v;
+  }
+
+  consumeDash() {
+    const v = this.dashPending;
+    this.dashPending = false;
     return v;
   }
 
@@ -144,5 +185,10 @@ export class Input {
     };
     this.canvas.addEventListener("pointerup", end);
     this.canvas.addEventListener("pointercancel", end);
+    // Drop any stick still on screen when input is switched off (pause, level-up).
+    this.endSticks = () => {
+      for (const s of sticks.values()) s.el.remove();
+      sticks.clear();
+    };
   }
 }

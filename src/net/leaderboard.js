@@ -1,10 +1,10 @@
-import { readJSON, writeJSON } from "../util.js";
+import { readJSON, todayKey, writeJSON } from "../util.js";
 
 const LOCAL_KEY = "orbitops.scores"; // every run played on this device
 const LEGACY_KEY = "leaderboard"; // old { name, score } array from the first version
 const PENDING_KEY = "orbitops.pendingScores"; // online submissions waiting for a retry
 
-const VIEWS = { all: "leaderboard_all_time", week: "leaderboard_weekly", day: "leaderboard_daily" };
+const VIEWS = { all: "leaderboard_all_time", week: "leaderboard_weekly", day: "leaderboard_daily", dailyrun: "leaderboard_daily_run" };
 const SINCE = { all: 0, week: 7 * 864e5, day: 864e5 };
 
 /**
@@ -59,12 +59,12 @@ export class Leaderboard {
     if (!error) this.lastName = name;
   }
 
-  /** Ask the server for a run id when a run starts. Returns null when offline. */
-  async startRun(name) {
+  /** Ask the server for a run id when a run starts. Returns null when offline. `mode`: normal | daily. */
+  async startRun(name, mode = "normal") {
     if (!this.online) return null;
     try {
       await this.setName(name);
-      const { data, error } = await this.client.functions.invoke("start-run", { body: {} });
+      const { data, error } = await this.client.functions.invoke("start-run", { body: { mode } });
       if (error) throw error;
       return data.run_id;
     } catch (err) {
@@ -78,10 +78,12 @@ export class Leaderboard {
    * Returns { mode, rank, best, isNewBest }.
    */
   async submit(result) {
-    const before = this.localBest(result.name);
+    // A daily run is ranked against today's daily runs, any other run against all runs.
+    const range = result.mode === "daily" ? "dailyrun" : "all";
+    const before = this.localBest(result.name, range);
     this.saveLocal(result);
     const local = {
-      rank: this.localRank(result.name),
+      rank: this.localRank(result.name, range),
       best: Math.max(before, result.score),
       isNewBest: result.score > before,
     };
@@ -141,7 +143,7 @@ export class Leaderboard {
 
   // ---------- reads ----------
 
-  /** range: all | week | day | device. Returns { rows, me, source }. */
+  /** range: all | week | day | dailyrun | device. Returns { rows, me, source }. */
   async top(range, playerName) {
     if (range === "device" || !this.online) {
       return { ...this.localTop(range === "device" ? "all" : range, playerName), source: "device" };
@@ -185,21 +187,31 @@ export class Leaderboard {
 
   saveLocal(r) {
     const runs = readJSON(LOCAL_KEY, []);
-    runs.push({ name: r.name, score: r.score, durationMs: r.durationMs, at: new Date().toISOString() });
+    const run = { name: r.name, score: r.score, durationMs: r.durationMs, at: new Date().toISOString() };
+    if (r.mode === "daily") run.daily = r.dailyKey; // which day's daily run this was
+    runs.push(run);
     runs.sort((a, b) => b.score - a.score);
     writeJSON(LOCAL_KEY, runs.slice(0, 200));
   }
 
-  localBest(name) {
+  localBest(name, range = "all") {
+    const today = todayKey();
     return readJSON(LOCAL_KEY, [])
-      .filter((r) => r.name === name)
+      .filter((r) => r.name === name && (range !== "dailyrun" || r.daily === today))
       .reduce((m, r) => Math.max(m, r.score), 0);
+  }
+
+  /** Best score in today's daily run for this pilot on this device. */
+  localDailyBest(name) {
+    return this.localBest(name, "dailyrun");
   }
 
   localRows(range) {
     const since = SINCE[range] ? Date.now() - SINCE[range] : 0;
+    const today = todayKey();
     const best = new Map();
     for (const r of readJSON(LOCAL_KEY, [])) {
+      if (range === "dailyrun" && r.daily !== today) continue;
       if (since && (!r.at || Date.parse(r.at) < since)) continue;
       const cur = best.get(r.name);
       if (!cur || r.score > cur.score || (r.score === cur.score && (r.durationMs ?? 1e12) < (cur.durationMs ?? 1e12))) {
@@ -211,8 +223,8 @@ export class Leaderboard {
       .map((r, i) => ({ rank: i + 1, ...r }));
   }
 
-  localRank(name) {
-    return this.localRows("all").find((r) => r.name === name)?.rank ?? null;
+  localRank(name, range = "all") {
+    return this.localRows(range).find((r) => r.name === name)?.rank ?? null;
   }
 
   localTop(range, playerName) {

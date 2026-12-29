@@ -9,6 +9,7 @@ const DEFAULTS = {
   ui: 0.6,
   muted: false,
   shake: !reducedMotion,
+  quality: "auto", // auto | high | medium | low
 };
 
 export function loadSettings() {
