@@ -1,4 +1,5 @@
-// POST /functions/v1/start-run -> { run_id }
+// POST /functions/v1/start-run
+// body: { mode?: "normal" | "daily" } -> { run_id }
 // Issues a server-side run id when the player presses Play, so submit-score
 // can check the run really lasted as long as the client claims.
 import { LIMITS, admin, cors, getUser, json } from "../_shared/common.ts";
@@ -21,7 +22,14 @@ Deno.serve(async (req) => {
     return json({ error: "too many runs, slow down" }, 429);
   }
 
-  const { data, error } = await admin.from("runs").insert({ user_id: user.id }).select("id").single();
+  let mode = "normal";
+  try {
+    if ((await req.json())?.mode === "daily") mode = "daily";
+  } catch {
+    // No body: a normal run.
+  }
+
+  const { data, error } = await admin.from("runs").insert({ user_id: user.id, mode }).select("id").single();
   if (error) return json({ error: error.message }, 500);
   return json({ run_id: data.id });
 });

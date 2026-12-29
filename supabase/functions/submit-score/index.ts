@@ -11,11 +11,14 @@ const isInt = (v: unknown): v is number => Number.isInteger(v) && (v as number) 
 function validate(body: any): string | null {
   if (!body || typeof body.run_id !== "string") return "run_id missing";
   if (!isInt(body.score) || !isInt(body.kills) || !isInt(body.duration_ms)) return "invalid numbers";
-  if (body.score !== body.kills) return "score does not match kills";
   if (body.duration_ms > LIMITS.maxRunMs) return "run too long";
 
   const maxKills = (body.duration_ms / 1000) * LIMITS.maxKillsPerSecond + LIMITS.killSlack;
   if (body.kills > maxKills) return "kill rate not possible";
+
+  // Score comes from kills (enemy value x combo multiplier), so it is capped by them.
+  const bosses = Math.floor(body.duration_ms / LIMITS.bossEveryMs);
+  if (body.score > body.kills * LIMITS.maxScorePerKill + bosses * LIMITS.bossBonus) return "score too high for the kills";
 
   // The kill log must list one timestamp per kill, in order, inside the run,
   // and never run ahead of how fast enemies can spawn.
@@ -52,7 +55,7 @@ Deno.serve(async (req) => {
   if (!profile) return json({ error: "set a pilot name first" }, 400);
   if (profile.banned) return json({ error: "account suspended" }, 403);
 
-  const { data: run } = await admin.from("runs").select("user_id, started_at, submitted").eq("id", body.run_id).maybeSingle();
+  const { data: run } = await admin.from("runs").select("user_id, started_at, submitted, mode").eq("id", body.run_id).maybeSingle();
   if (!run || run.user_id !== user.id) return json({ error: "unknown run" }, 404);
   if (run.submitted) return json({ error: "run already submitted" }, 409);
 
@@ -83,6 +86,9 @@ Deno.serve(async (req) => {
     score: body.score,
     kills: body.kills,
     duration_ms: body.duration_ms,
+    mode: run.mode,
+    // A daily run counts for the UTC day it started on.
+    daily_date: run.mode === "daily" ? new Date(run.started_at).toISOString().slice(0, 10) : null,
   });
   if (insertError) return json({ error: insertError.message }, 500);
 

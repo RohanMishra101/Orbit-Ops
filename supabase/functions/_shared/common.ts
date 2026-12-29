@@ -2,8 +2,11 @@ import { createClient, type SupabaseClient, type User } from "jsr:@supabase/supa
 
 // Must match CONFIG.limits in src/config.js.
 export const LIMITS = {
-  maxKillsPerSecond: 3.5,
-  killSlack: 10,
+  maxKillsPerSecond: 18,
+  killSlack: 60,
+  maxScorePerKill: 240, // toughest elite, x8 combo, score x2 power-up
+  bossBonus: 2400, // extra score allowed per boss that could have appeared
+  bossEveryMs: 75_000, // CONFIG.director.bossEvery
   clockToleranceMs: 3000,
   maxRunMs: 6 * 60 * 60 * 1000,
   runStartCooldownMs: 3000,
